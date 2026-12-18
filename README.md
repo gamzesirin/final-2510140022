@@ -1,7 +1,7 @@
 # Final Projesi: Raspberry Pi'de Random Forest ile Hareket Sınıflandırma (F1)
 
 - **Hazırlayan:** Gamze Şirin, 2510140022
-- **Ders:** İleri Gömülü Sistemler (Dr. Murat Sürücü)
+- **Ders:** İleri Gömülü Sistemler (Doktor Öğretim Üyesi Murat Sürücü)
 - **Rapor:** [`rapor/rapor.pdf`](rapor/rapor.pdf) · **Sunum:** [`rapor/sunum.pdf`](rapor/sunum.pdf) · **Vize deposu:** [vize-2510140022](https://github.com/gamzesirin/vize-2510140022)
 
 ESP32-S3, MPU-6050 sensöründen 50 Hz'de ivme ve dönü değerlerini okuyup UART ile Raspberry Pi 4'e
