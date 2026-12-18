@@ -1,0 +1,53 @@
+1180 pencere, 28 ozellik, siniflar: ['daire', 'durgun', 'sallama', 'yukari_asagi']
+pencere=50 ornek, adim=25 ornek
+egitim: 944 pencere, test: 236 pencere
+Kayitlar (sinif, dosya, pencere sayisi, kume):
+  daire        20261216_185209.csv      59  egitim
+  daire        20261216_185329.csv      59  egitim
+  daire        20261216_190618.csv      59  egitim
+  daire        20261216_190703.csv      59  egitim
+  daire        20261218_162459.csv      59  test
+  durgun       20261216_184821.csv      59  egitim
+  durgun       20261216_190021.csv      59  egitim
+  durgun       20261216_190118.csv      59  egitim
+  durgun       20261216_190213.csv      59  egitim
+  durgun       20261218_162238.csv      59  test
+  sallama      20261216_185045.csv      59  egitim
+  sallama      20261216_190317.csv      59  egitim
+  sallama      20261216_190413.csv      59  egitim
+  sallama      20261216_190513.csv      59  egitim
+  sallama      20261218_162350.csv      59  test
+  yukari_asagi 20261216_185446.csv      59  egitim
+  yukari_asagi 20261216_190929.csv      59  egitim
+  yukari_asagi 20261216_191015.csv      59  egitim
+  yukari_asagi 20261216_191105.csv      59  egitim
+  yukari_asagi 20261218_162601.csv      59  test
+
+              precision    recall  f1-score   support
+
+       daire      0.983     0.983     0.983        59
+      durgun      0.967     1.000     0.983        59
+     sallama      1.000     0.966     0.983        59
+yukari_asagi      0.983     0.983     0.983        59
+
+    accuracy                          0.983       236
+   macro avg      0.983     0.983     0.983       236
+weighted avg      0.983     0.983     0.983       236
+
+Karisiklik matrisi (satir: gercek, sutun: tahmin):
+[[58  1  0  0]
+ [ 0 59  0  0]
+ [ 1  0 57  1]
+ [ 0  1  0 58]]
+
+En onemli 5 ozellik:
+  gx_std           0.088
+  a_buyukluk_std   0.087
+  a_buyukluk_ort   0.072
+  gy_std           0.065
+  az_min           0.061
+
+ONNX dogrulamasi (ayni test verisi):
+  etiket eslesme orani (ONNX vs scikit-learn): 1.0000
+  olasiliklarda en buyuk mutlak fark: 1.76e-07
+  model boyutu: 191.3 KB

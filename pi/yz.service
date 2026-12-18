@@ -1,0 +1,18 @@
+# /etc/systemd/system/yz.service
+# Kurulum:  sudo cp yz.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now yz
+# Izleme:   systemctl status yz   |   journalctl -u yz -f   |   tail -f /home/pi/final/pi/yz.log
+# NOT: Kullanici adiniz 'pi' degilse User= ve tum /home/pi yollarini degistirin.
+[Unit]
+Description=Final projesi - hareket siniflandirma (ESP32 + Raspberry Pi + ONNX)
+After=multi-user.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/final/pi
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/pi/yz/bin/python cikarim.py --port /dev/serial0 --tetik sallama --esik 0.6 --oy 3 --oy-esik 2 --sure-kaydi /home/pi/final/deney/pi_ici_sure.csv
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

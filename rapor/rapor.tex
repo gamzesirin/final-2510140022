@@ -1,0 +1,356 @@
+\documentclass[conference,a4paper]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[turkish]{babel}
+\AtBeginDocument{\shorthandoff{=}}
+\usepackage{times}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,babel}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\renewcommand{\figurename}{Şekil}
+\renewcommand{\tablename}{Tablo}
+\newcommand{\kod}[1]{\texttt{\small #1}}
+
+\begin{document}
+
+\title{Raspberry Pi Üzerinde Random Forest ile\\Gerçek Zamanlı Hareket Sınıflandırma\\ve ESP32 Tetikleme}
+
+\author{\IEEEauthorblockN{Gamze Şirin}
+\IEEEauthorblockA{Yazılım Mühendisliği Bölümü, Mehmet Akif Ersoy Üniversitesi\\
+Öğrenci no: 2510140022\\
+İleri Gömülü Sistemler -- Final Projesi (Dr. Murat Sürücü)}}
+
+\maketitle
+
+\begin{abstract}
+Bu çalışmada vize projesindeki ESP32-S3 ve Raspberry Pi 4 düzeneği, veriden öğrenilmiş bir
+karar mekanizmasıyla tamamlanmıştır. ESP32, MPU-6050 sensöründen 50~Hz'de okuduğu ivme ve
+dönü değerlerini UART üzerinden Pi'ye gönderir. Pi, 1~s'lik kayan pencerelerden 28 istatistiksel
+özellik çıkarır ve ONNX biçimine dönüştürülmüş bir Random Forest modeliyle dört hareketi
+(durgun, sallama, daire, yukarı-aşağı) canlı olarak sınıflandırır. ``Sallama'' tanındığında
+ESP32'deki LED yakılır. İki farklı günde toplanan 20 kayıtta, kayıt düzeyinde ayrılmış ve
+farklı günden gelen test verisinde doğruluk \%98,3 (makro F1 0,983) bulunmuştur. Modelin
+Pi~4 üzerindeki çıkarım süresi medyan 0,064~ms, özellik çıkarma süresi 0,237~ms'dir; servis içinde satırın okunmasından LED komutuna kadar geçen Pi içi süre medyan 1,3~ms'dir.
+120~kare/s'lik ağır çekim videoyla ölçülen uçtan uca tepki süresinin medyanı 1758~ms'dir.
+Ödünleşim deneyinde pencereyi 0,5~s'ye kısaltmak tepkiyi 1217~ms'ye indirmiş, ancak
+doğruluğu \%90,1'e düşürmüştür. Olasılık eşiği ve çoğunluk oylaması ile karar kararlı hâle
+getirilmiş; sistem systemd servisi olarak açılışta başlamakta ve seri bağlantı kesintilerinden
+kendiliğinden toparlanmaktadır.
+\end{abstract}
+
+\begin{IEEEkeywords}
+gömülü yapay zekâ, hareket tanıma, Random Forest, ONNX Runtime, Raspberry Pi, ESP32, MPU-6050
+\end{IEEEkeywords}
+
+\section{Giriş}
+Vize projesinde ESP32-S3, MPU-6050 sensörünü okuyup ölçümleri Raspberry Pi'ye gönderiyor;
+Pi ise elle yazılmış bir eğim kuralıyla karar veriyordu. Final projesinde aynı donanım ve
+protokol korunmuş, değişen tek şey Pi tarafındaki karar olmuştur: \kod{alici.py} yerine
+\kod{cikarim.py} çalışır ve karar, etiketli sensör verisinden öğrenilmiş bir modelden gelir.
+Çalışmada F1 konusu (hareket sınıflandırma) seçilmiştir. Amaç; planlı biçimde veri toplamak,
+modeli veri sızıntısı olmadan eğitip test etmek, modeli ONNX Runtime ile Pi'de canlı veriye
+uygulamak, kararı kararlı ve sistemi hatalara dayanıklı kılmak, ardından çıkarım süresi,
+uçtan uca tepki süresi ve bir tasarım ödünleşimini ölçmektir. İnsan etkinliği tanımada
+eylemsizlik sensörlerinin pencerelenip istatistiksel özelliklerle sınıflandırılması yaygın
+bir yöntemdir~\cite{bulling}; bu çalışma, bu yöntemin düşük maliyetli bir tek kartlı
+bilgisayarda gerçek zamanlı ve ölçülebilir bir sisteme dönüştürülmesini göstermektedir.
+
+\section{Sistem Tasarımı}
+
+\subsection{Donanım ve bağlantılar}
+Donanım vize düzeneğiyle aynıdır (Tablo~\ref{tab:baglanti}). MPU-6050~\cite{mpu} ESP32'ye
+I\textsuperscript{2}C ile bağlıdır ve $\pm2$~g ivme, $\pm250$~°/s dönü aralığında, 44~Hz
+sayısal alçak geçiren süzgeçle çalıştırılır. ESP32 ile Pi arasındaki veri UART ile
+(115\,200~baud) taşınır; ESP32 gücünü Pi'nin USB portundan alır. Sensör, kablolarla
+breadboard'dan ayrılmış ve kayıtların hepsinde aynı yön ve tutuşla el içinde tutulmuştur.
+
+\begin{table}[!t]
+\caption{Bağlantılar}\label{tab:baglanti}
+\centering\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+ESP32-S3 & Bağlandığı yer & Not\\
+\midrule
+GPIO17 TX / GPIO18 RX & Pi GPIO15 RX / GPIO14 TX & \texttt{/dev/serial0}\\
+GND & Pi GND & ortak toprak\\
+GPIO8 / GPIO9 & MPU-6050 SDA / SCL & 400~kHz\\
+3V3 / GND & MPU-6050 VCC / GND & \\
+GPIO4 & 330~$\Omega$ $\rightarrow$ LED & \texttt{\$LED}, final eylemi\\
+GPIO5 & 330~$\Omega$ $\rightarrow$ LED & vize eğim uyarısı\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Protokol}
+Her satır \kod{\$GÖVDE*HH} biçimindedir; \kod{HH}, \kod{\$} ile \kod{*} arasındaki
+karakterlerin XOR değeridir. ESP32 her ölçümü \kod{\$IMU,t,ax,ay,az,gx,gy,gz} satırı olarak
+ham tamsayılarla gönderir; Pi bunları ivme için 16\,384, dönü için 131 LSB'ye bölerek g ve
+°/s birimine çevirir. Pi'den giden \kod{\$LED,1*50} komutu GPIO4'teki LED'i yakar, ESP32
+\kod{\$ACK,LED,1} ile yanıt verir. Gerçek ESP32'den alınan 540 satırın tümü checksum
+denetiminden geçmiş, ardışık satırlar arası süre medyan 20~ms (50~Hz) bulunmuştur.
+
+\subsection{Yazılım mimarisi}
+Pi tarafı altı modülden oluşur (Şekil~\ref{fig:mimari}). \kod{protokol.py} satırları
+çözer ve kodlar; \kod{ozellik.py} pencereleme ve özellik çıkarmayı yapar ve hem eğitimde
+hem çıkarımda aynı dosya kullanılır, böylece eğitim ile canlı kullanım arasında ön işleme
+farkı oluşmaz. \kod{veri\_topla.py} etiketli kayıt alır, \kod{egit.py} modeli eğitip ONNX'e
+dönüştürür, \kod{cikarim.py} canlı döngüyü çalıştırır.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=3.2mm,
+ kutu/.style={draw, rounded corners=2pt, minimum width=24mm, minimum height=5.5mm, align=center, inner sep=2pt},
+ pk/.style={kutu, minimum width=30mm, fill=black!4},
+ ok/.style={-{Stealth[length=1.6mm]}}]
+\node[kutu] (mpu) {MPU-6050\\$\pm2$\,g, $\pm250$\,°/s};
+\node[kutu, below=of mpu] (esp) {ESP32-S3\\vize firmware'i, 50\,Hz};
+\node[kutu, below=9mm of esp] (led) {GPIO4 LED};
+\node[pk, right=17mm of mpu] (coz) {satır doğrulama \texttt{coz()}};
+\node[pk, below=of coz] (pen) {kayan pencere, 50 örnek};
+\node[pk, below=of pen] (oz) {28 özellik};
+\node[pk, below=of oz] (rf) {ONNX Random Forest};
+\node[pk, below=of rf] (oy) {eşik 0,6 + oylama 2/3};
+\node[pk, below=of oy] (cmd) {\texttt{\$LED,0/1} (yalnız değişince)};
+\draw[ok] (mpu) -- node[right]{I\textsuperscript{2}C} (esp);
+\draw[ok] (esp.east) -- ++(4mm,0) |- node[pos=0.72,above,font=\tiny]{UART \texttt{\$IMU}} (coz.west);
+\draw[ok] (coz) -- (pen); \draw[ok] (pen) -- (oz); \draw[ok] (oz) -- (rf); \draw[ok] (rf) -- (oy); \draw[ok] (oy) -- (cmd);
+\draw[ok] (cmd.west) -| node[pos=0.25,below]{\texttt{\$LED}} ([xshift=-3mm]esp.south east);
+\draw[ok] (esp) -- (led);
+\node[draw, dashed, rounded corners, fit=(coz)(cmd), inner sep=2.5pt, label={[font=\scriptsize]above:Raspberry Pi 4 -- \texttt{cikarim.py} (systemd)}] {};
+\end{tikzpicture}
+\caption{Sistem blok şeması ve canlı çıkarım akışı.}\label{fig:mimari}
+\end{figure}
+
+\subsection{Kararlılık ve dayanıklılık}
+\kod{cikarim.py}, gelen her örneği \kod{deque(maxlen=50)} yapısına ekler ve 25 yeni örnekte
+bir (0,5~s) çıkarım yapar. Her pencere için en olası sınıf ve olasılığı alınır; olasılığı
+0,6'nın altındaki tahminler oy vermez. Son üç çıkarımdan en az ikisi aynı sınıfı gösterince
+karar değişir, yeterli oy yoksa önceki karar korunur. LED komutu yalnızca karar değiştiğinde
+gönderilir; böylece hem titreme önlenir hem UART boşuna meşgul edilmez. Seri port hatasında
+program kapanmaz, 2~s sonra yeniden bağlanır; 5~s boyunca geçerli satır gelmezse LED
+söndürülür (güvenli durum) ve pencere ile oylar sıfırlanır. Tüm olaylar zaman damgalı olarak
+\kod{logging} ile \kod{yz.log} dosyasına ve systemd günlüğüne yazılır. Program
+\kod{yz.service} ile açılışta kendiliğinden başlar ve kapanırken LED'i söndürür. ESP32'nin USB
+kablosu çıkarılıp takıldığında günlükte 5~s sonra güvenli duruma geçiş, kablo takılınca veri
+akışının yeniden başlaması ve yaklaşık 2~s sonra ilk kararın verilmesi gözlenmiştir.
+UART bağlantısı Pi'nin kendi portu olduğundan bu senaryoda port kaybolmaz; kesinti ``veri
+yok'' zaman aşımıyla algılanır.
+
+\section{Veri ve Model}
+
+\subsection{Veri toplama planı}
+Dört sınıf belirlenmiştir: \textit{durgun} (kol masada hareketsiz), \textit{sallama} (bilek
+hızlıca sağa sola), \textit{daire} (el ile havada yavaş daire) ve \textit{yukarı-aşağı}
+(kolu kaldırıp indirme). Sallama LED'i tetikleyen sınıftır; durgun sınıfı boşta durumu temsil
+eder. Her sınıf için 30~s'lik beş kayıt alınmış (toplam 20 kayıt, her biri 1500 örnek);
+dördü 16 Aralık'ta, beşincisi 18 Aralık'ta kaydedilmiştir. Her kayıt dosya adı, sınıf, kişi,
+tarih, süre, örnek sayısı ve not ile \kod{kayit\_defteri.csv}'ye işlenmiştir. Her kaydın
+grafiği çizilerek sınıfların gerçekten farklı göründüğü doğrulanmıştır (Şekil~\ref{fig:siniflar}):
+durgun düz çizgilerden, sallama $a_x$ ekseninde yaklaşık 2,5~Hz'lik büyük salınımdan, daire
+$a_y$ ekseninde yavaş dalgalanmadan, yukarı-aşağı ise $|a|$'nın 2~g'ye çıkan tepelerinden
+tanınmaktadır.
+
+\begin{figure}[!t]
+\centering\includegraphics[width=0.8\columnwidth]{sekiller/siniflar.png}
+\caption{Her sınıftan bir kaydın ilk 10~s'si ($a_x$, $a_y$, $a_z$ ve $|a|$).}\label{fig:siniflar}
+\end{figure}
+
+\subsection{Pencereleme ve özellikler}
+Kayıtlar 50 örneklik (1~s) pencerelere, 25 örnek adımla (\%50 örtüşme) bölünmüştür; 30~s'lik
+bir kayıttan 59 pencere çıkar. Altı eksen ve ivme büyüklüğü $|a|$ için ortalama, standart
+sapma, en küçük ve en büyük değer hesaplanarak 28 özellik elde edilmiştir.
+
+\subsection{Eğitim ve test ayrımı}
+Örtüşen pencereler rastgele karıştırılıp bölünürse aynı hareketin neredeyse aynı parçaları hem
+eğitimde hem testte bulunur ve sonuç olduğundan iyi çıkar. Bu veri sızıntısını önlemek için
+ayrım kayıt düzeyinde yapılmıştır: her sınıfın dosya adına göre son kaydı yalnızca test için
+ayrılır. Bu düzenlemede eğitim kayıtları 16 Aralık'tan, test kayıtları 18 Aralık'tandır; yani
+model farklı bir günde yapılan hareketlerle sınanmıştır. Eğitimde 944, testte 236 pencere
+vardır. Sınıflandırıcı olarak az veriyle iyi çalışan, hızlı eğitilen ve yorumlanabilen Random
+Forest~\cite{breiman} seçilmiş; scikit-learn~\cite{sklearn} ile 100 ağaç, en büyük derinlik
+10 ve \kod{random\_state=0} kullanılmıştır.
+
+\subsection{Sonuçlar}
+Test doğruluğu \%98,3, makro F1 0,983'tür (Tablo~\ref{tab:sinif}, Şekil~\ref{fig:cm}).
+236 pencerenin yalnızca 4'ü yanlış sınıflanmıştır. Hatalı pencerelerin kayıtların başında ve
+sonunda, yani hareketin başladığı ya da bittiği anlarda yoğunlaştığı düşünülmektedir. Aynı
+yöntemle yalnızca ilk günün verisi kullanıldığında (test: ilk günün dördüncü kaydı) doğruluk
+\%96,2 bulunmuş, hataların tamamı dairenin yukarı-aşağı sanılmasından kaynaklanmıştı (9
+pencere): daire çizerken kol da bir miktar inip çıkmaktadır. Sınıf başına eğitim kaydı
+üçten dörde çıkınca bu karışıklık 0'a inmiştir. En önemli beş özellik \kod{gx\_std} (0,088),
+\kod{a\_buyukluk\_std} (0,087), \kod{a\_buyukluk\_ort} (0,072), \kod{gy\_std} (0,065) ve
+\kod{az\_min} (0,061)'dir; hareketler en çok dönü hızının ve ivme büyüklüğünün değişkenliğiyle
+ayrışmaktadır.
+
+\begin{table}[!t]
+\caption{Test kümesinde sınıf başına ölçütler (her sınıf 59 pencere)}\label{tab:sinif}
+\centering\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Sınıf & Kesinlik & Duyarlılık & F1\\
+\midrule
+daire & 0,983 & 0,983 & 0,983\\
+durgun & 0,967 & 1,000 & 0,983\\
+sallama & 1,000 & 0,966 & 0,983\\
+yukarı-aşağı & 0,983 & 0,983 & 0,983\\
+\midrule
+Doğruluk / makro F1 & \multicolumn{3}{c}{0,983 / 0,983}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=0.78\columnwidth]{sekiller/karisiklik.png}
+\caption{Test kümesinin karışıklık matrisi (satır: gerçek, sütun: tahmin).}\label{fig:cm}
+\end{figure}
+
+\subsection{ONNX dönüşümü ve doğrulama}
+Model skl2onnx ile \kod{zipmap=False} seçeneğiyle ONNX'e dönüştürülmüş ve Pi'de ONNX
+Runtime~\cite{onnx} ile çalıştırılmıştır. Aynı test verisinde ONNX ve scikit-learn
+tahminlerinin eşleşme oranı 1,0000, olasılıklar arasındaki en büyük mutlak fark
+$1{,}76\times10^{-7}$'dir; model dosyası 191,3~KB'tır.
+
+\section{Ölçümler}
+
+\subsection{Ölçüm koşulları}
+Raspberry Pi 4 Model B Rev 1.2 (4~GB), Debian GNU/Linux 13 (trixie), çekirdek 6.18.50,
+Python 3.13.5, onnxruntime 1.32.0, NumPy 2.5.5. Pi resmî 5,1~V/3~A adaptörle beslenmiştir.
+Ölçüm başında ve sonunda sıcaklık 43,3~°C ve 44,8~°C, \kod{vcgencmd get\_throttled} değeri
+her iki durumda 0x0'dır; yani ölçüm boyunca gerilim düşmesi ya da ısıl frekans düşürme
+yaşanmamıştır.
+
+\subsection{Çıkarım süresi}
+Bir ısınma çalıştırmasından sonra aynı pencere 100 kez \kod{perf\_counter} ile ölçülmüştür
+(Tablo~\ref{tab:sure}). Model çıkarımı medyan 0,064~ms sürmekte, özellik çıkarma ise bunun
+yaklaşık dört katıdır. İş parçacığı sayısını 1'den 4'e çıkarmak yalnızca 0,004~ms kazandırmıştır:
+model o kadar küçüktür ki işi bölmenin ek yükü kazancı karşılamaktadır. Çıkarım her 0,5~s'de
+bir yapıldığından Pi zamanının \%0,1'inden azı yapay zekâya harcanmaktadır.
+
+\begin{table}[!t]
+\caption{Pi 4 üzerinde süreler (ms, $N=100$)}\label{tab:sure}
+\centering\footnotesize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Ölçüm & Ortalama & Medyan & p95 & En büyük\\
+\midrule
+Özellik çıkarma & 0,241 & 0,237 & 0,259 & 0,310\\
+Çıkarım, 1 iş parçacığı & 0,068 & 0,064 & 0,077 & 0,199\\
+Çıkarım, 2 iş parçacığı & 0,064 & 0,061 & 0,076 & 0,161\\
+Çıkarım, 4 iş parçacığı & 0,062 & 0,060 & 0,070 & 0,111\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Pi içi işlem süresi}
+\kod{cikarim.py}, tetikleyen satırın okunmasından LED komutunun gönderilmesine kadar geçen
+süreyi her çıkarımda \kod{pi\_ici\_sure.csv} dosyasına yazar. Servisin 16--18 Aralık
+arasında yaptığı 7598 çıkarımda bu süre medyan 1,317~ms, p95 1,464~ms, en büyük 13,7~ms
+bulunmuştur; bunun içindeki model çıkarımı medyan 0,274~ms (p95 0,317~ms) sürmüştür.
+Servis içindeki çıkarımın Tablo~\ref{tab:sure}'deki ardışık ölçümden yaklaşık dört kat
+uzun olması beklenen bir durumdur: ardışık 100 ölçümde önbellek sıcak ve işlemci tam
+frekanstadır, serviste ise çıkarımlar 0,5~s arayla yapılır ve işlemci arada boşta kaldığı
+için düşük frekansa iner. Her iki durumda da Pi içindeki işlem, 0,5~s'lik karar aralığının
+\%0,3'ünden azını kullanmaktadır.
+
+\subsection{Uçtan uca tepki süresi}
+Kamera, sensörü tutan el ile GPIO4'teki LED aynı karede görünecek şekilde sabitlenmiş ve
+ağır çekim video kaydedilmiştir. Videolar 120~kare/s'dir (kare aralığı 8,3~ms). Her denemede
+el en az 1--3~s hareketsiz tutulmuş, ardından ani bir sallamaya geçilmiştir. Elin
+hareketsizlikten ilk kıpırdadığı kare ile LED'in ilk yandığı kare kare kare incelenerek
+belirlenmiş; LED geçişleri \kod{yz.log}'daki zaman damgalarıyla eşleştirilerek oynatma hızı
+doğrulanmıştır. Ağır çekimin normal hıza geçtiği başlangıç ve bitiş bölümlerine denk gelen
+ya da elin sallamadan önce tam durmadığı denemeler hesaba katılmamıştır. 1~s'lik pencerede
+14 denemede medyan tepki 1758~ms (1200--2358~ms) bulunmuştur (Şekil~\ref{fig:tepki}).
+
+\textit{Gecikme bütçesi.} Ölçülen sürenin neredeyse tamamı karar mantığından gelmektedir:
+çıkarım ve özellik çıkarma toplam 0,3~ms, bir \kod{\$LED} satırının 115\,200~baud'da iletimi
+yaklaşık 1~ms'dir. Buna karşılık bir pencerenin ``sallama'' sayılması için pencerenin önemli
+bir kısmının sallamayla dolması (yaklaşık 0,5~s), çıkarımın 0,5~s'de bir yapılması
+(0--0,5~s bekleme) ve oylamanın ikinci bir ``sallama'' çıkarımı beklemesi (0,5~s) gerekir. Bu
+kabaca 1--1,5~s'lik bir beklenti verir; hareketin yavaş başladığı denemelerde ilk
+pencerelerin olasılığı 0,6 eşiğinin altında kalmakta ve süre 2~s'yi aşabilmektedir.
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{sekiller/tepki.png}
+\caption{Uçtan uca tepki süresinin dağılımı; dikey çizgi medyandır.}\label{fig:tepki}
+\end{figure}
+
+\subsection{Ödünleşim deneyi: pencere uzunluğu}
+Aynı veri ve aynı kayıt düzeyi ayrımıyla model 0,5~s'lik (25 örnek, adım 12) pencerelerle
+yeniden eğitilmiş ve aynı video yöntemiyle 11 denemede tepki süresi ölçülmüştür
+(Tablo~\ref{tab:odun}). Pencereyi yarıya indirmek tepkiyi medyanda 541~ms (\%31)
+kısaltmış, ancak doğruluğu 8,2 puan düşürmüştür. Canlı kullanımda 0,5~s'lik model ayrıca,
+sallama biterken elin yavaşladığı kısa anı sıkça ``daire'' olarak sınıflandırmış ve LED'i
+erken söndürmüştür (ikinci çekimde 15 tetiklemenin 3'ünde; 1~s'lik modelde hiç görülmemiştir). Bu projede yanlış ya da kararsız bir tetiklemenin
+maliyeti 0,5~s'lik ek gecikmeden yüksek kabul edildiğinden 1~s'lik pencere seçilmiştir.
+Hızın daha önemli olduğu bir uygulamada 0,5~s'lik pencere, daha fazla eğitim verisi ve
+frekans tabanlı özelliklerle birlikte değerlendirilebilir.
+
+\begin{table}[!t]
+\caption{Pencere uzunluğu ödünleşimi}\label{tab:odun}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+& 1~s (50 örnek) & 0,5~s (25 örnek)\\
+\midrule
+Test doğruluğu & \%98,3 & \%90,1\\
+Makro F1 & 0,983 & 0,901\\
+Karar aralığı & 0,50~s & 0,24~s\\
+Tepki, medyan (ms) & 1758 & 1217\\
+Tepki, aralık (ms) & 1200--2358 & 800--1433\\
+Deneme sayısı & 14 & 11\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Tartışma ve Kısıtlar}
+Elde edilen yüksek doğruluk birkaç kısıtla birlikte değerlendirilmelidir. (1) Bütün kayıtlar
+tek kişiden alınmıştır; başka birinin hareket temposu farklı olabilir. Farklı günden test
+yapılmış olsa da kişiler arası genelleme sınanmamıştır. (2) Sensör bileğe bağlanmamış, el
+içinde aynı tutuşla tutulmuştur; tutuş değişirse eksen yönleri ve dolayısıyla özellikler
+değişir. (3) Yukarı-aşağı hareketinde $a_z$ ekseni $-2$~g'de doygunluğa ulaşmaktadır; bu
+sınıflandırmayı bozmamış, ancak daha sert hareketlerde $\pm4$~g aralığı daha uygun olabilir.
+(4) Test kümesi sınıf başına tek kayıttan (59 pencere) oluşmaktadır; tek bir hata doğruluğu
+0,4 puan değiştirir. (5) Tepki ölçümünde hareketin başlangıcı videodan gözle belirlenmiştir;
+yavaş başlayan hareketlerde bu birkaç karelik belirsizlik getirir. Videolar 240 yerine
+120~kare/s çekildiği için çözünürlük 8,3~ms'dir; bu, ölçülen 1--2~s'lik sürelerin yanında
+ihmal edilebilir. (6) Breadboard'daki ikinci LED (GPIO5), vize projesinin eğim uyarısıdır ve
+sensör 30°'den fazla eğildiğinde ESP32 tarafından kendiliğinden yakılır; final eylemi
+yalnızca GPIO4'teki LED'dir. İyileştirme olarak baskın frekans ve tepe sayısı gibi
+özellikler, farklı kişilerden veri ve sensörün sabit bir bilekliğe yerleştirilmesi önerilir.
+
+\section{Sonuç}
+Vize düzeneği, donanıma ve firmware'e dokunmadan, Pi tarafında çalışan öğrenilmiş bir
+modelle tamamlanmıştır. Sistem, farklı günden test verisinde \%98,3 doğrulukla dört hareketi
+ayırt etmekte, 0,1~ms'nin altındaki çıkarım süresiyle Pi'yi neredeyse hiç yormamakta ve
+yaklaşık 1,8~s'de tepki vermektedir. Gecikmenin belirleyicisi hesaplama değil pencere
+uzunluğu ve oylama mantığıdır; pencere kısaltıldığında tepki \%31 hızlanmış, doğruluk ve
+kararlılık ise düşmüştür. Sistem açılışta kendiliğinden başlamakta, veri kesintisinde güvenli
+duruma geçmekte ve bağlantı geri geldiğinde kendiliğinden toparlanmaktadır. Kod, veri,
+model ve ham ölçümler GitHub deposunda paylaşılmıştır:
+\url{https://github.com/gamzesirin/final-2510140022}.
+
+\begin{thebibliography}{6}
+\bibitem{breiman} L. Breiman, ``Random forests,'' \textit{Machine Learning}, cilt 45, sayı 1, ss. 5--32, 2001.
+\bibitem{sklearn} F. Pedregosa vd., ``Scikit-learn: Machine learning in Python,'' \textit{Journal of Machine Learning Research}, cilt 12, ss. 2825--2830, 2011.
+\bibitem{bulling} A. Bulling, U. Blanke ve B. Schiele, ``A tutorial on human activity recognition using body-worn inertial sensors,'' \textit{ACM Computing Surveys}, cilt 46, sayı 3, ss. 33:1--33:33, 2014.
+\bibitem{mpu} InvenSense Inc., ``MPU-6000 and MPU-6050 product specification,'' Revizyon 3.4, 2013.
+\bibitem{onnx} ONNX Runtime geliştiricileri, ``ONNX Runtime,'' 2021. [Çevrimiçi]. Erişim: \url{https://onnxruntime.ai}
+\bibitem{rpi} Raspberry Pi Ltd., ``Raspberry Pi documentation,'' [Çevrimiçi]. Erişim: \url{https://www.raspberrypi.com/documentation/}
+\end{thebibliography}
+
+\section*{Yapay Zekâ Asistanı Beyanı}
+Bu projede bir yapay zekâ asistanından (Anthropic Claude) yararlanılmıştır. Asistan; Pi
+tarafındaki Python betiklerinin (\kod{protokol.py}, \kod{ozellik.py}, \kod{veri\_topla.py},
+\kod{egit.py}, \kod{cikarim.py}, \kod{sim\_esp32.py}, deney betikleri) ve \kod{yz.service}
+dosyasının ilk taslağını yazmış, tepki süresi videolarının kare kare incelenmesinde ve bu
+raporun taslağının hazırlanmasında kullanılmıştır. Donanım kurulumu, bütün veri toplama,
+eğitim, canlı denemeler, ölçümler ve video çekimleri tarafımdan yapılmış; kodun tamamı
+incelenmiş, Pi üzerinde çalıştırılarak test edilmiş ve sonuçlar doğrulanmıştır. ESP32
+firmware'i vize projesindekiyle aynıdır.
+
+\end{document}

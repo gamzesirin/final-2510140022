@@ -1,0 +1,20 @@
+kart: Raspberry Pi 4 Model B Rev 1.2
+isletim_sistemi: Debian GNU/Linux 13 (trixie)
+cekirdek: 6.18.50+rpt-rpi-v8
+bellek: 3.7Gi
+python: 3.13.5
+onnxruntime: 1.32.0
+numpy: 2.5.5
+cpu_sayisi: 4
+sicaklik: temp=43.3'C
+throttled: throttled=0x0
+zaman: 2026-12-18 16:28:07
+sicaklik_olcum_sonu: temp=44.8'C
+throttled_olcum_sonu: throttled=0x0
+model: /home/pi/final/deney/../model/model.onnx (191.3 KB)
+
+ozet (ms):
+ozellik         0     0.241    0.237    0.259     0.310
+cikarim         1     0.068    0.064    0.077     0.199
+cikarim         2     0.064    0.061    0.076     0.161
+cikarim         4     0.062    0.060    0.070     0.111
